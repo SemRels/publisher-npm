@@ -6,14 +6,23 @@
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/SemRels/publisher-npm/badge)](https://scorecard.dev/viewer/?uri=github.com/SemRels/publisher-npm)
 [![REUSE status](https://api.reuse.software/badge/github.com/SemRels/publisher-npm)](https://api.reuse.software/info/github.com/SemRels/publisher-npm)
 
-`publisher-npm` is a semrel publisher plugin that runs `npm publish`, `pnpm publish`, `yarn npm publish`, or `yarn publish` after semrel has selected and written the release version.
+`publisher-npm` is a semrel publisher plugin that runs `npm publish`,
+`pnpm publish`, `yarn npm publish`, or `yarn publish` after semrel has selected
+and written the release version.
 
-This plugin is distributed as the standalone Go binary `semrel-plugin-publisher-npm`. Semrel executes the binary as a subprocess, provides plugin configuration through `SEMREL_PLUGIN_*` environment variables, provides release context through `SEMREL_*` environment variables, reads standard output, and treats exit code `0` as success and any non-zero exit code as failure. Install the binary in `~/.semrel/plugins/` or anywhere on your `$PATH`.
+This plugin is distributed as the standalone Go binary
+`semrel-plugin-publisher-npm`. Semrel executes the binary as a subprocess,
+provides plugin configuration through `SEMREL_PLUGIN_*` environment variables,
+provides release context through `SEMREL_*` environment variables, reads
+standard output, and treats exit code `0` as success and any non-zero exit code
+as failure. Install the binary in `~/.semrel/plugins/` or anywhere on your
+`$PATH`.
 
 ## Features
 
 - Autodetects `pnpm`, Yarn Berry, Yarn Classic, or `npm`
-- Uses `NODE_AUTH_TOKEN` sourced from `SEMREL_PLUGIN_NPM_TOKEN`, or publishes tokenless via npm trusted publishing (OIDC)
+- Uses `NODE_AUTH_TOKEN` sourced from `SEMREL_PLUGIN_NPM_TOKEN`, or publishes
+  tokenless via npm trusted publishing (OIDC)
 - Supports dist-tags, npm provenance, and scoped package access flags
 - Mirrors semrel dry-run mode without invoking the publish command
 
@@ -33,7 +42,12 @@ docker pull ghcr.io/semrels/publisher-npm:latest
 
 ## Configuration
 
-semrel passes each `args:` entry to the plugin as `SEMREL_PLUGIN_<KEY>` (key uppercased, `-`/`.`/spaces replaced by `_`). Plugin variables already set in the process environment, for example by a CI workflow, work as well, and empty `args:` values are ignored. Keep the token out of the config file: set `SEMREL_PLUGIN_NPM_TOKEN` from a secret in your CI workflow (see [GitHub Actions workflow](#github-actions-workflow)), or omit it and use OIDC.
+semrel passes each `args:` entry to the plugin as `SEMREL_PLUGIN_<KEY>` (key
+uppercased, `-`/`.`/spaces replaced by `_`). Plugin variables already set in the
+process environment, for example by a CI workflow, work as well, and empty
+`args:` values are ignored. Keep the token out of the config file: set
+`SEMREL_PLUGIN_NPM_TOKEN` from a secret in your CI workflow (see [GitHub Actions
+workflow](#github-actions-workflow)), or omit it and use OIDC.
 
 ```yaml
 plugins:
@@ -70,7 +84,8 @@ plugins:
 
 ## GitHub Actions workflow
 
-Secrets belong in the workflow, not in `.semrel.yaml`. semrel passes its process environment on to plugins, so set the token on the step that runs semrel:
+Secrets belong in the workflow, not in `.semrel.yaml`. semrel passes its process
+environment on to plugins, so set the token on the step that runs semrel:
 
 ```yaml
 jobs:
@@ -88,17 +103,26 @@ jobs:
 
 ## Tokenless publishing with OIDC
 
-On GitHub Actions with `permissions: id-token: write`, the plugin does not need a token. When `ACTIONS_ID_TOKEN_REQUEST_URL` is set and `SEMREL_PLUGIN_NPM_TOKEN` is empty, `NODE_AUTH_TOKEN` is left unset and npm authenticates through [trusted publishing](https://docs.npmjs.com/trusted-publishers).
+On GitHub Actions with `permissions: id-token: write`, the plugin does not need
+a token. When `ACTIONS_ID_TOKEN_REQUEST_URL` is set and
+`SEMREL_PLUGIN_NPM_TOKEN` is empty, `NODE_AUTH_TOKEN` is left unset and npm
+authenticates through [trusted
+publishing](https://docs.npmjs.com/trusted-publishers).
 
 Requirements:
 
 - npm >= 11.5.1 on the runner.
-- A trusted publisher (repository and workflow filename) configured for each package on npmjs.com.
-- Remove `SEMREL_PLUGIN_NPM_TOKEN` from the workflow `env` (an empty value is ignored). If a token is set, it takes precedence.
+- A trusted publisher (repository and workflow filename) configured for each
+  package on npmjs.com.
+- Remove `SEMREL_PLUGIN_NPM_TOKEN` from the workflow `env` (an empty value is
+  ignored). If a token is set, it takes precedence.
 
 ## Options
 
-Every option can be set as an entry under `args` in `.semrel.yaml`. semrel passes each entry to the plugin as the environment variable shown in the table, so you can also set that variable directly (for example in your CI environment) instead of using `args`.
+Every option can be set as an entry under `args` in `.semrel.yaml`. semrel
+passes each entry to the plugin as the environment variable shown in the table,
+so you can also set that variable directly (for example in your CI environment)
+instead of using `args`.
 
 | Argument | Environment variable | Required | Description | Default |
 | --- | --- | --- | --- | --- |
@@ -128,7 +152,8 @@ Every option can be set as an entry under `args` in `.semrel.yaml`. semrel passe
 
 ## Dry-run behavior
 
-When `SEMREL_DRY_RUN=true`, the plugin prints the package name, version, and publish command it would use, but it does not call `npm`, `pnpm`, or `yarn`.
+When `SEMREL_DRY_RUN=true`, the plugin prints the package name, version, and
+publish command it would use, but it does not call `npm`, `pnpm`, or `yarn`.
 
 ## Example output
 
