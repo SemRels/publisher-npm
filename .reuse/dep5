@@ -20,23 +20,30 @@ Files: Taskfile.yml
  go.mod
  go.sum
  .golangci.yml
- .gitignore .pre-commit-config.yaml
+ *.template
+ .gitignore
+ .gitignore.template
+ .pre-commit-config.yaml
  .github/renovate.json
+ .semrel.yaml
  .github/**/*.yml
  .github/**/*.yaml
  .github/**/*.json
+ .github/**/*.template
  .reuse/dep5
  commitlint.config.js
  cmd/**/*.go
  internal/**/*.go
+ proto/**
 Copyright: 2026 The semrel Authors
 License: Apache-2.0
 
 # ----------------------------------------------------------------------------
-# Legal files
+# Legal files (not covered by a license themselves)
 # ----------------------------------------------------------------------------
 Files: LICENSE
  LICENSES/Apache-2.0.txt
+ NOTICE
 Copyright: 2026 The semrel Authors
 License: Apache-2.0
 
