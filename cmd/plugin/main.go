@@ -26,19 +26,17 @@ var version = "dev"
 
 func main() {
 	deps := defaultDeps()
+	// sdk.Serve only serves gRPC; run without the semrel core it prints a hint and exits 2.
 	sdk.Serve(sdk.Plugin{
 		Name:           pluginName,
 		Version:        version,
 		SchemaVersion:  pluginSchemaVersion,
 		SupportsDryRun: true,
-		Publisher:      &publisherServer{deps: deps, stderr: os.Stderr, getenv: os.Getenv},
-		Legacy: func() int {
-			return legacyMain(context.Background(), os.Stdout, os.Stderr, os.Getenv, deps)
-		},
+		Publisher:      &publisherServer{deps: deps, stderr: os.Stderr},
 	})
 }
 
-// runDeps bundles the side-effecting seams shared by the legacy and gRPC paths.
+// runDeps bundles the side-effecting seams of the publish logic.
 type runDeps struct {
 	getwd       func() (string, error)
 	lookPath    func(string) (string, error)
@@ -57,11 +55,6 @@ func defaultDeps() runDeps {
 		stat:        os.Stat,
 		runner:      plugin.ExecRunner{},
 	}
-}
-
-func legacyMain(ctx context.Context, stdout, stderr io.Writer, getenv func(string) string, deps runDeps) int {
-	code, _ := runWithDeps(ctx, stdout, stderr, getenv, deps)
-	return code
 }
 
 // runWithDeps resolves the working directory and runs the publish logic. It

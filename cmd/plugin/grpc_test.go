@@ -10,7 +10,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	plugin "github.com/SemRels/publisher-npm/internal/plugin"
@@ -29,8 +28,13 @@ func (r *recordingRunner) Run(_ context.Context, command plugin.Command, stdout,
 	return nil
 }
 
-func testServer(t *testing.T, runner plugin.Runner, osEnv map[string]string) *publisherServer {
+// testServer clears the process env the plugin reads, so tests using it must
+// not run in parallel.
+func testServer(t *testing.T, runner plugin.Runner) *publisherServer {
 	t.Helper()
+	for _, key := range []string{"NPM_TOKEN", "SEMREL_PLUGIN_NPM_TOKEN", "SEMREL_PLUGIN_NPM_TAG", "ACTIONS_ID_TOKEN_REQUEST_URL"} {
+		t.Setenv(key, "")
+	}
 	cwd := testDir(t)
 	require.NoError(t, os.WriteFile(filepath.Join(cwd, "package.json"), []byte(`{"name":"demo","version":"1.2.3"}`), 0o644))
 	return &publisherServer{
@@ -43,15 +47,14 @@ func testServer(t *testing.T, runner plugin.Runner, osEnv map[string]string) *pu
 			runner:      runner,
 		},
 		stderr: io.Discard,
-		getenv: func(key string) string { return osEnv[key] },
 	}
 }
 
 func TestPublishGRPCUsesProcessEnvFallback(t *testing.T) {
-	t.Parallel()
-
 	runner := &recordingRunner{}
-	srv := testServer(t, runner, map[string]string{"NPM_TOKEN": "secret-token"})
+	srv := testServer(t, runner)
+	t.Setenv("NPM_TOKEN", "secret-token")
+	t.Setenv("SEMREL_VERSION", "9.9.9")
 
 	resp, err := srv.Publish(context.Background(), &semrelv1.PublishRequest{Ctx: &semrelv1.ReleaseContext{
 		Version: "1.2.3",
@@ -68,10 +71,8 @@ func TestPublishGRPCUsesProcessEnvFallback(t *testing.T) {
 }
 
 func TestPublishGRPCMapsFailureToErrorMessage(t *testing.T) {
-	t.Parallel()
-
 	runner := &recordingRunner{}
-	srv := testServer(t, runner, nil)
+	srv := testServer(t, runner)
 
 	resp, err := srv.Publish(context.Background(), &semrelv1.PublishRequest{Ctx: &semrelv1.ReleaseContext{Version: "1.2.3"}})
 	require.NoError(t, err)
@@ -81,11 +82,19 @@ func TestPublishGRPCMapsFailureToErrorMessage(t *testing.T) {
 	require.Contains(t, resp.GetErrorMessage(), "SEMREL_PLUGIN_NPM_TOKEN is required")
 }
 
-func TestPluginBinaryGRPCAndLegacy(t *testing.T) {
+func TestPluginBinary(t *testing.T) {
 	bin := sdktest.Build(t, ".")
+	// Release context in the process env must be ignored; only the ReleaseContext counts.
+	env := map[string]string{
+		"SEMREL_VERSION":               "9.9.9",
+		"SEMREL_DRY_RUN":               "false",
+		"SEMREL_PLUGIN_NPM_TOKEN":      "",
+		"NPM_TOKEN":                    "",
+		"ACTIONS_ID_TOKEN_REQUEST_URL": "",
+	}
 
 	t.Run("grpc", func(t *testing.T) {
-		p := sdktest.StartGRPC(t, bin, nil)
+		p := sdktest.StartGRPC(t, bin, env)
 
 		info, err := p.Metadata().GetInfo(context.Background(), &semrelv1.GetInfoRequest{})
 		require.NoError(t, err)
@@ -97,25 +106,29 @@ func TestPluginBinaryGRPCAndLegacy(t *testing.T) {
 		resp, err := p.Publisher().Publish(context.Background(), &semrelv1.PublishRequest{Ctx: &semrelv1.ReleaseContext{
 			Version: "1.2.3",
 			DryRun:  true,
+			Config:  map[string]string{"npm_tag": "next"},
 		}})
 		require.NoError(t, err)
 		require.Empty(t, resp.GetErrorMessage())
 		require.Empty(t, resp.GetPublished())
-		require.Contains(t, resp.GetReport().GetOutput(), "publisher-npm: [dry-run] would publish")
-		require.Contains(t, resp.GetReport().GetOutput(), "with npm publish --tag latest")
+		require.Contains(t, resp.GetReport().GetOutput(), "publisher-npm: [dry-run] would publish (unknown)@1.2.3 with npm publish --tag next")
+
+		resp, err = p.Publisher().Publish(context.Background(), &semrelv1.PublishRequest{Ctx: &semrelv1.ReleaseContext{Version: "1.2.3"}})
+		require.NoError(t, err)
+		require.Empty(t, resp.GetPublished())
+		require.Contains(t, resp.GetErrorMessage(), "SEMREL_PLUGIN_NPM_TOKEN is required")
 
 		p.Close()
 		require.Empty(t, p.RawStdout())
 		require.NotContains(t, p.Stdout(), "would publish")
 	})
 
-	t.Run("legacy", func(t *testing.T) {
-		res := sdktest.RunLegacy(t, bin, map[string]string{
-			"SEMREL_VERSION": "1.2.3",
-			"SEMREL_DRY_RUN": "true",
-		})
-		require.Equal(t, 0, res.ExitCode, res.Stderr)
-		require.True(t, strings.HasPrefix(res.Stdout, "publisher-npm: [dry-run] would publish"), res.Stdout)
-		require.Contains(t, res.Stderr, "plugin_schema_version=1")
+	t.Run("without cookie", func(t *testing.T) {
+		res := sdktest.RunWithoutCookie(t, bin)
+		require.Equal(t, 2, res.ExitCode)
+		require.Contains(t, res.Stderr, "publisher-npm is a semrel plugin")
+
+		res = sdktest.RunWithoutCookie(t, bin, "--version")
+		require.Equal(t, "publisher-npm dev\n", res.Stdout)
 	})
 }

@@ -15,26 +15,18 @@ import (
 	"github.com/SemRels/semrel-api/sdk"
 )
 
-// publisherServer serves PublisherPlugin.Publish by running the same logic as
-// the legacy env protocol, with the env built from the ReleaseContext.
+// publisherServer serves PublisherPlugin.Publish. The release context comes
+// from the ReleaseContext; settings from its config or SEMREL_PLUGIN_* env,
+// and NPM_TOKEN / ACTIONS_ID_TOKEN_REQUEST_URL from the process env.
 type publisherServer struct {
 	semrelv1.UnimplementedPublisherPluginServer
 
 	deps   runDeps
 	stderr io.Writer
-	// getenv is consulted for keys the ReleaseContext does not provide, such
-	// as NPM_TOKEN or ACTIONS_ID_TOKEN_REQUEST_URL.
-	getenv func(string) string
 }
 
 func (s *publisherServer) Publish(ctx context.Context, req *semrelv1.PublishRequest) (*semrelv1.PublishResponse, error) {
-	env := sdk.EnvFromContext(req.GetCtx())
-	getenv := func(key string) string {
-		if value, ok := env[key]; ok {
-			return value
-		}
-		return s.getenv(key)
-	}
+	getenv := sdk.Getenv(req.GetCtx())
 
 	var stdout, stderr bytes.Buffer
 	code, published := runWithDeps(ctx, &stdout, io.MultiWriter(s.stderr, &stderr), getenv, s.deps)
