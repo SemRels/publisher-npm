@@ -18,6 +18,15 @@ standard output, and treats exit code `0` as success and any non-zero exit code
 as failure. Install the binary in `~/.semrel/plugins/` or anywhere on your
 `$PATH`.
 
+## Protocol
+
+The plugin speaks the gRPC plugin protocol (ADR-001, `PublisherPlugin.Publish`)
+with semrel cores that support it and falls back to the environment-variable
+protocol described above for older cores. In gRPC mode the published package is
+reported as `name@version`, and variables that are not part of the release
+context, such as `NPM_TOKEN` or `ACTIONS_ID_TOKEN_REQUEST_URL`, are still read
+from the process environment.
+
 ## Features
 
 - Autodetects `pnpm`, Yarn Berry, Yarn Classic, or `npm`

@@ -13,19 +13,67 @@ import (
 	"os/exec"
 
 	plugin "github.com/SemRels/publisher-npm/internal/plugin"
+	"github.com/SemRels/semrel-api/sdk"
 )
 
-const pluginSchemaVersion = 1
+const (
+	pluginName          = "publisher-npm"
+	pluginSchemaVersion = 1
+)
+
+// version is set at build time via -ldflags "-X main.version=...".
+var version = "dev"
 
 func main() {
-	cwd, err := os.Getwd()
-	if err != nil {
-		_, _ = fmt.Fprintf(os.Stderr, "plugin_schema_version=%d\n", pluginSchemaVersion)
-		_, _ = fmt.Fprintf(os.Stderr, "publisher-npm: resolve working directory: %v\n", err)
-		os.Exit(1)
-	}
+	deps := defaultDeps()
+	sdk.Serve(sdk.Plugin{
+		Name:           pluginName,
+		Version:        version,
+		SchemaVersion:  pluginSchemaVersion,
+		SupportsDryRun: true,
+		Publisher:      &publisherServer{deps: deps, stderr: os.Stderr, getenv: os.Getenv},
+		Legacy: func() int {
+			return legacyMain(context.Background(), os.Stdout, os.Stderr, os.Getenv, deps)
+		},
+	})
+}
 
-	os.Exit(run(context.Background(), os.Stdout, os.Stderr, os.Getenv, cwd, exec.LookPath, plugin.YarnVersion, os.ReadFile, os.Stat, plugin.ExecRunner{}))
+// runDeps bundles the side-effecting seams shared by the legacy and gRPC paths.
+type runDeps struct {
+	getwd       func() (string, error)
+	lookPath    func(string) (string, error)
+	yarnVersion func(context.Context) (string, error)
+	readFile    func(string) ([]byte, error)
+	stat        func(string) (os.FileInfo, error)
+	runner      plugin.Runner
+}
+
+func defaultDeps() runDeps {
+	return runDeps{
+		getwd:       os.Getwd,
+		lookPath:    exec.LookPath,
+		yarnVersion: plugin.YarnVersion,
+		readFile:    os.ReadFile,
+		stat:        os.Stat,
+		runner:      plugin.ExecRunner{},
+	}
+}
+
+func legacyMain(ctx context.Context, stdout, stderr io.Writer, getenv func(string) string, deps runDeps) int {
+	code, _ := runWithDeps(ctx, stdout, stderr, getenv, deps)
+	return code
+}
+
+// runWithDeps resolves the working directory and runs the publish logic. It
+// returns the exit code and the published package identifiers (name@version).
+func runWithDeps(ctx context.Context, stdout, stderr io.Writer, getenv func(string) string, deps runDeps) (int, []string) {
+	cwd, err := deps.getwd()
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "plugin_schema_version=%d\n", pluginSchemaVersion)
+		_, _ = fmt.Fprintf(stderr, "publisher-npm: resolve working directory: %v\n", err)
+		return 1, nil
+	}
+	return publish(ctx, stdout, stderr, getenv, cwd, deps.lookPath, deps.yarnVersion, deps.readFile, deps.stat, deps.runner)
 }
 
 func run(
@@ -39,12 +87,27 @@ func run(
 	stat func(string) (os.FileInfo, error),
 	runner plugin.Runner,
 ) int {
+	code, _ := publish(ctx, stdout, stderr, getenv, cwd, lookPath, yarnVersion, readFile, stat, runner)
+	return code
+}
+
+func publish(
+	ctx context.Context,
+	stdout, stderr io.Writer,
+	getenv func(string) string,
+	cwd string,
+	lookPath func(string) (string, error),
+	yarnVersion func(context.Context) (string, error),
+	readFile func(string) ([]byte, error),
+	stat func(string) (os.FileInfo, error),
+	runner plugin.Runner,
+) (int, []string) {
 	_, _ = fmt.Fprintf(stderr, "plugin_schema_version=%d\n", pluginSchemaVersion)
 
 	config, err := plugin.ConfigFromEnv(getenv)
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, "publisher-npm:", err)
-		return 1
+		return 1, nil
 	}
 
 	plan, err := plugin.PlanPublish(ctx, cwd, config, plugin.Dependencies{
@@ -55,7 +118,7 @@ func run(
 	})
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, "publisher-npm:", err)
-		return 1
+		return 1, nil
 	}
 
 	if config.DryRun {
@@ -64,19 +127,22 @@ func run(
 		}
 		_, _ = fmt.Fprintf(stderr, "[dry-run] publisher-npm: would publish %s@%s with tag %s using %s\n", plan.Package.Name, plan.Package.Version, plan.Tag, plan.Command.String())
 		_, _ = fmt.Fprintf(stdout, "publisher-npm: [dry-run] would publish %s@%s with %s\n", plan.Package.Name, plan.Package.Version, plan.Command.String())
-		return 0
+		return 0, nil
 	}
 
 	if err := runner.Run(ctx, plan.Command, stdout, stderr); err != nil {
 		var commandErr *plugin.CommandError
 		if errors.As(err, &commandErr) {
 			_, _ = fmt.Fprintln(stderr, "publisher-npm:", commandErr)
-			return commandErr.ExitCode
+			return commandErr.ExitCode, nil
 		}
 		_, _ = fmt.Fprintln(stderr, "publisher-npm:", err)
-		return 1
+		return 1, nil
 	}
 
 	_, _ = fmt.Fprintf(stdout, "publisher-npm: published %s@%s with tag %s\n", plan.Package.Name, plan.Package.Version, plan.Tag)
-	return 0
+	if plan.Package.Name == "(unknown)" {
+		return 0, nil
+	}
+	return 0, []string{plan.Package.Name + "@" + plan.Package.Version}
 }
