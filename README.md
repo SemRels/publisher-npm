@@ -11,12 +11,22 @@
 and written the release version.
 
 This plugin is distributed as the standalone Go binary
-`semrel-plugin-publisher-npm`. Semrel executes the binary as a subprocess,
-provides plugin configuration through `SEMREL_PLUGIN_*` environment variables,
-provides release context through `SEMREL_*` environment variables, reads
-standard output, and treats exit code `0` as success and any non-zero exit code
-as failure. Install the binary in `~/.semrel/plugins/` or anywhere on your
-`$PATH`.
+`semrel-plugin-publisher-npm`. semrel starts the binary and talks to it over
+the semrel gRPC plugin protocol (see [Protocol](#protocol)). Install the binary
+in `~/.semrel/plugins/` or anywhere on your `$PATH`.
+
+## Protocol
+
+The plugin speaks only the semrel gRPC plugin protocol (ADR-001,
+`PublisherPlugin.Publish`). It requires semrel 0.33.0 or later. The legacy
+env/stdout/exit-code protocol is no longer supported. Running the binary
+directly prints a hint and exits with code 2. `--version` and `--info` print the
+plugin version and its metadata.
+
+The release context (version, dry-run, ...) comes only from semrel. Settings
+come from `args:` and fall back to `SEMREL_PLUGIN_*` environment variables.
+`NPM_TOKEN` and `ACTIONS_ID_TOKEN_REQUEST_URL` are read from the process
+environment. The published package is reported as `name@version`.
 
 ## Features
 
@@ -50,9 +60,10 @@ docker pull ghcr.io/semrels/publisher-npm:latest
 
 ## Configuration
 
-semrel passes each `args:` entry to the plugin as `SEMREL_PLUGIN_<KEY>` (key
-uppercased, `-`/`.`/spaces replaced by `_`). Plugin variables already set in the
-process environment, for example by a CI workflow, work as well, and empty
+Each `args:` entry is a plugin setting. The equivalent environment variable is
+`SEMREL_PLUGIN_<KEY>` (key uppercased, `-`/`.`/spaces replaced by `_`). A
+setting in `args:` takes precedence. Plugin variables set in the process
+environment, for example by a CI workflow, are used otherwise, and empty
 `args:` values are ignored. Keep the token out of the config file: set
 `SEMREL_PLUGIN_NPM_TOKEN` from a secret in your CI workflow (see [GitHub Actions
 workflow](#github-actions-workflow)), or omit it and use OIDC.
@@ -127,25 +138,26 @@ Requirements:
 
 ## Options
 
-Every option can be set as an entry under `args` in `.semrel.yaml`. semrel
-passes each entry to the plugin as the environment variable shown in the table,
-so you can also set that variable directly (for example in your CI environment)
-instead of using `args`.
+Every option can be set as an entry under `args` in `.semrel.yaml`, or as the
+environment variable shown in the table (for example in your CI environment).
 
 | Argument | Environment variable | Required | Description | Default |
 | --- | --- | --- | --- | --- |
-| `npm_token` | `SEMREL_PLUGIN_NPM_TOKEN` | Required unless `SEMREL_DRY_RUN=true` or OIDC is available | npm auth token passed to the publish tool as `NODE_AUTH_TOKEN`. Omit it to publish with [npm trusted publishing](#tokenless-publishing-with-oidc). | _none_ |
+| `npm_token` | `SEMREL_PLUGIN_NPM_TOKEN` | Required unless dry-run or OIDC is available | npm auth token passed to the publish tool as `NODE_AUTH_TOKEN`. Omit it to publish with [npm trusted publishing](#tokenless-publishing-with-oidc). | _none_ |
 | `npm_tag` | `SEMREL_PLUGIN_NPM_TAG` | Optional | Dist-tag passed as `--tag <value>`. | `latest` |
 | `npm_provenance` | `SEMREL_PLUGIN_NPM_PROVENANCE` | Optional | When `true`, appends `--provenance` to the publish command. | `false` |
 | `npm_access` | `SEMREL_PLUGIN_NPM_ACCESS` | Optional | When set to `public` or `restricted`, appends `--access <value>`. Useful for scoped packages. | _unset_ |
 
-## `SEMREL_*` release context used
+## Release context used
 
-| Variable | Description |
+| Field | Description |
 | --- | --- |
-| `SEMREL_VERSION` | Resolved release version for the current run. |
-| `SEMREL_NEXT_VERSION` | Next version computed by semrel for the release. |
-| `SEMREL_DRY_RUN` | Whether semrel is running in dry-run mode. |
+| `version` / `next_version` | Release version to publish (fallback when `package.json` has none). |
+| `dry_run` | Whether semrel is running in dry-run mode. |
+
+| Process environment variable | Description |
+| --- | --- |
+| `NPM_TOKEN` | Fallback for `SEMREL_PLUGIN_NPM_TOKEN`. |
 | `ACTIONS_ID_TOKEN_REQUEST_URL` | Set by GitHub Actions when `permissions.id-token: write` is granted; enables tokenless publishing. |
 
 ## Package-manager detection
@@ -160,13 +172,23 @@ instead of using `args`.
 
 ## Dry-run behavior
 
-When `SEMREL_DRY_RUN=true`, the plugin prints the package name, version, and
-publish command it would use, but it does not call `npm`, `pnpm`, or `yarn`.
+In dry-run mode (`semrel release --dry-run`), the plugin reports the package
+name, version, and publish command it would use, but it does not call `npm`,
+`pnpm`, or `yarn`.
 
 ## Example output
 
 ```text
 publisher-npm: [dry-run] would publish @semrels/demo@1.2.3 with npm publish --tag latest --provenance --access public
+```
+
+## Testing with semrel
+
+Call the plugin through the semrel host instead of running the binary directly:
+
+```bash
+semrel plugin call ./bin/plugin --phase release --version 1.2.3 --dry-run \
+  --arg npm_tag=next
 ```
 
 ## Development
